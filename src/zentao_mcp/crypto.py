@@ -73,30 +73,3 @@ def decrypt(ciphertext: str, encoded_key: str) -> str:
         raise
     except Exception as exc:
         raise CryptoError("密文格式错误或解密失败") from exc
-
-
-if __name__ == "__main__":
-    # 测试加解密
-    import sys
-    from pathlib import Path
-
-    # 将 src 目录加入 Python 模块搜索路径
-    SRC_DIR = Path(__file__).resolve().parents[1] / "zentao_mcp"
-    print(SRC_DIR)
-    sys.path.insert(0, str(SRC_DIR))
-    import json
-
-    from config import cfg
-
-    credentials = {
-        "account": "yzb",
-        "password": "Yzb123456!",
-    }
-
-    plaintext = json.dumps(credentials, ensure_ascii=False)
-
-    encrypted = encrypt(
-        plaintext,
-        cfg.encryption_key.get_secret_value(),
-    )
-    print(encrypted)
