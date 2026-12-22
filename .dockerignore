@@ -1,0 +1,26 @@
+# 版本控制与 IDE
+.git
+.gitignore
+.vscode
+
+# 本地虚拟环境与缓存（镜像内由 uv 重建）
+.venv
+__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+.ruff_cache
+.dx_cache
+
+# 敏感配置：不打进镜像，运行时由 compose env_file 注入
+.env
+
+# 本地测试与临时产物
+test.py
+_my_bugs.json
+*.log
+
+# Docker 自身
+Dockerfile
+docker-compose.yaml
+.dockerignore

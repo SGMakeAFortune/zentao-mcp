@@ -1,0 +1,13 @@
+services:
+  zentao-mcp:
+    build: .
+    image: zentao-mcp:0.1.0
+    container_name: zentao-mcp
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # 容器内必须监听 0.0.0.0，否则端口映射不通
+      ZENTAO_HOST: "0.0.0.0"
+      ZENTAO_PORT: "19091"
+    ports:
+      - "19091:19091"
