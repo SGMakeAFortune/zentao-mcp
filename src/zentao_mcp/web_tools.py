@@ -51,6 +51,56 @@ def register_web_tools(mcp: FastMCP, cfg: Config) -> WebSessionRegistry:
         timeout=cfg.timeout,
     )
 
+    async def fetch_web_list(path: str, action: str) -> dict:
+        """请求禅道 Web 列表路由并解析 data 字段。"""
+        try:
+            account, password = get_request_credentials()
+
+            manager = await registry.get_manager(
+                account,
+                password,
+            )
+
+            response = await manager.request("GET", path)
+
+        except ZenTaoAuthError as exc:
+            raise ToolError(f"禅道认证失败：{exc}") from exc
+
+        except Exception as exc:
+            raise ToolError(f"{action}失败：{type(exc).__name__}") from exc
+
+        try:
+            if response.status_code != 200:
+                raise ToolError(
+                    f"禅道 Web 接口返回 HTTP {response.status_code}，"
+                    "请检查接口权限或登录状态"
+                )
+
+            try:
+                payload = response.json()
+            except ValueError:
+                raise ToolError("禅道 Web 接口响应不是有效 JSON")
+            except UnicodeDecodeError:
+                raise ToolError("禅道 Web 接口响应不是有效 JSON")
+
+            if not isinstance(payload, dict):
+                raise ToolError("禅道 Web 接口响应格式异常：预期为 JSON 对象")
+
+            # 禅道将业务数据放在 data 字段的 JSON 字符串中。
+            data = payload.get("data")
+
+            if isinstance(data, str):
+                try:
+                    payload["data"] = json.loads(data)
+                except ValueError:
+                    # 保留原始字符串，避免改变原有响应行为。
+                    pass
+
+            return payload
+
+        finally:
+            await response.aclose()
+
     @mcp.tool(
         name="getMyAssignedTasks",
         description=(
@@ -70,63 +120,12 @@ def register_web_tools(mcp: FastMCP, cfg: Config) -> WebSessionRegistry:
         ] = None,
     ) -> dict:
         """获取指派给当前用户的任务列表。"""
-        try:
-            account, password = get_request_credentials()
-
-            manager = await registry.get_manager(
-                account,
-                password,
-            )
-
-            # 禅道忽略 query 分页参数，必须使用路径位置参数。
-            # orderBy=id_desc：保持禅道页面默认排序。
-            # recPerPage=20：使用服务端默认分页大小。
-            total = recTotal if recTotal is not None else 0
-
-            path = f"/my-work-task-assignedTo--id_desc-{total}-20-{pageID}.json"
-
-            response = await manager.request(
-                "GET",
-                path,
-            )
-
-        except ZenTaoAuthError as exc:
-            raise ToolError(f"禅道认证失败：{exc}") from exc
-
-        except Exception as exc:
-            # 这里只处理工具边界上的非预期异常。
-            # 不输出账号密码、Cookie 或 Authorization。
-            raise ToolError(f"获取禅道指派任务失败：{type(exc).__name__}") from exc
-
-        try:
-            if response.status_code != 200:
-                raise ToolError(
-                    f"禅道 Web 接口返回 HTTP {response.status_code}，"
-                    "请检查接口权限或登录状态"
-                )
-
-            try:
-                payload = response.json()
-            except (ValueError, UnicodeDecodeError) as exc:
-                raise ToolError("禅道 Web 接口响应不是有效 JSON") from exc
-
-            if not isinstance(payload, dict):
-                raise ToolError("禅道 Web 接口响应格式异常：预期为 JSON 对象")
-
-            # 禅道将业务数据放在 data 字段的 JSON 字符串中。
-            data = payload.get("data")
-
-            if isinstance(data, str):
-                try:
-                    payload["data"] = json.loads(data)
-                except ValueError:
-                    # 保留原始字符串，避免改变原有响应行为。
-                    pass
-
-            return payload
-
-        finally:
-            await response.aclose()
+        # 禅道忽略 query 分页参数，必须使用路径位置参数。
+        # orderBy=id_desc：保持禅道页面默认排序。
+        # recPerPage=20：使用服务端默认分页大小。
+        total = recTotal if recTotal is not None else 0
+        path = f"/my-work-task-assignedTo--id_desc-{total}-20-{pageID}.json"
+        return await fetch_web_list(path, "获取禅道指派任务")
 
     @mcp.tool(
         name="getMyAssignedBugs",
@@ -147,63 +146,12 @@ def register_web_tools(mcp: FastMCP, cfg: Config) -> WebSessionRegistry:
         ] = None,
     ) -> dict:
         """获取指派给当前用户的 Bug 列表。"""
-        try:
-            account, password = get_request_credentials()
-
-            manager = await registry.get_manager(
-                account,
-                password,
-            )
-
-            # 禅道忽略 query 分页参数，必须使用路径位置参数。
-            # orderBy=id_desc：保持禅道页面默认排序。
-            # recPerPage=20：使用服务端默认分页大小。
-            total = recTotal if recTotal is not None else 0
-
-            path = f"/my-work-bug-assignedTo--id_desc-{total}-20-{pageID}.json"
-
-            response = await manager.request(
-                "GET",
-                path,
-            )
-
-        except ZenTaoAuthError as exc:
-            raise ToolError(f"禅道认证失败：{exc}") from exc
-
-        except Exception as exc:
-            # 这里只处理工具边界上的非预期异常。
-            # 不输出账号密码、Cookie 或 Authorization。
-            raise ToolError(f"获取禅道指派 Bug 失败：{type(exc).__name__}") from exc
-
-        try:
-            if response.status_code != 200:
-                raise ToolError(
-                    f"禅道 Web 接口返回 HTTP {response.status_code}，"
-                    "请检查接口权限或登录状态"
-                )
-
-            try:
-                payload = response.json()
-            except (ValueError, UnicodeDecodeError) as exc:
-                raise ToolError("禅道 Web 接口响应不是有效 JSON") from exc
-
-            if not isinstance(payload, dict):
-                raise ToolError("禅道 Web 接口响应格式异常：预期为 JSON 对象")
-
-            # 禅道将业务数据放在 data 字段的 JSON 字符串中。
-            data = payload.get("data")
-
-            if isinstance(data, str):
-                try:
-                    payload["data"] = json.loads(data)
-                except ValueError:
-                    # 保留原始字符串，避免改变原有响应行为。
-                    pass
-
-            return payload
-
-        finally:
-            await response.aclose()
+        # 禅道忽略 query 分页参数，必须使用路径位置参数。
+        # orderBy=id_desc：保持禅道页面默认排序。
+        # recPerPage=20：使用服务端默认分页大小。
+        total = recTotal if recTotal is not None else 0
+        path = f"/my-work-bug-assignedTo--id_desc-{total}-20-{pageID}.json"
+        return await fetch_web_list(path, "获取禅道指派 Bug")
 
     @mcp.tool(
         name="assignTask",
@@ -505,24 +453,61 @@ def register_web_tools(mcp: FastMCP, cfg: Config) -> WebSessionRegistry:
                 if value is not None:
                     fields[key] = value
 
-            files: dict[str, tuple] = {
-                key: (None, _form_str(value)) for key, value in fields.items()
-            }
+            # multipart 字段用 list 承载，便于 mailto[] 多值重复提交。
+            files: list[tuple[str, tuple]] = [
+                (key, (None, _form_str(value))) for key, value in fields.items()
+            ]
 
-            files["uid"] = (None, uuid4().hex[:13])
-            files["files[]"] = ("", b"", "application/octet-stream")
-            files["lastEditedDate"] = (
-                None,
-                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            files.append(("uid", (None, uuid4().hex[:13])))
+            files.append(("files[]", ("", b"", "application/octet-stream")))
+            files.append(
+                (
+                    "lastEditedDate",
+                    (None, datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+                )
             )
-            files["mailto[]"] = (None, "")
-            files["contactList"] = (None, "")
 
-            # 团队相关字段页面固定提交 3 组，保持与抓包一致。
-            for idx in (1, 2, 3):
-                files[f"team[{idx}]"] = (None, "")
-                files[f"teamEstimate[{idx}]"] = (None, "")
-                files[f"teamSource[{idx}]"] = (None, "")
+            # 抄送人从任务当前值回填，避免全量表单把它清空。
+            mailto = task.get("mailto")
+            mailto_accounts = (
+                [str(item) for item in mailto if item]
+                if isinstance(mailto, list)
+                else []
+            )
+
+            if mailto_accounts:
+                for mail_account in mailto_accounts:
+                    files.append(("mailto[]", (None, mail_account)))
+            else:
+                files.append(("mailto[]", (None, "")))
+
+            files.append(("contactList", (None, _form_str(task.get("contactList")))))
+
+            # 团队成员：任务返回列表时回填，否则按页面默认提交 3 组空值。
+            team = task.get("team")
+            team_rows = team if isinstance(team, list) else []
+
+            if team_rows:
+                for idx, member in enumerate(team_rows, start=1):
+                    if not isinstance(member, dict):
+                        continue
+                    files.append(
+                        (f"team[{idx}]", (None, _form_str(member.get("account"))))
+                    )
+                    files.append(
+                        (
+                            f"teamEstimate[{idx}]",
+                            (None, _form_str(member.get("estimate"))),
+                        )
+                    )
+                    files.append(
+                        (f"teamSource[{idx}]", (None, _form_str(member.get("source"))))
+                    )
+            else:
+                for idx in (1, 2, 3):
+                    files.append((f"team[{idx}]", (None, "")))
+                    files.append((f"teamEstimate[{idx}]", (None, "")))
+                    files.append((f"teamSource[{idx}]", (None, "")))
 
             response = await manager.request(
                 "POST",
@@ -606,17 +591,22 @@ def register_web_tools(mcp: FastMCP, cfg: Config) -> WebSessionRegistry:
                     "GET", f"/api.php/v1/tasks/{taskID}"
                 )
                 try:
-                    if current_resp.status_code == 200:
-                        try:
-                            task = current_resp.json()
-                        except ValueError:
-                            task = {}
-                        except UnicodeDecodeError:
-                            task = {}
-                        if isinstance(task, dict):
-                            realStarted = _form_str(task.get("realStarted"))
+                    if current_resp.status_code != 200:
+                        raise ToolError(
+                            f"读取任务 {taskID} 失败：HTTP {current_resp.status_code}"
+                        )
+
+                    try:
+                        task = current_resp.json()
+                    except ValueError:
+                        raise ToolError("读取任务的响应不是有效 JSON")
+                    except UnicodeDecodeError:
+                        raise ToolError("读取任务的响应不是有效 JSON")
                 finally:
                     await current_resp.aclose()
+
+                if isinstance(task, dict):
+                    realStarted = _form_str(task.get("realStarted"))
 
             if not realStarted:
                 realStarted = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -717,20 +707,25 @@ def register_web_tools(mcp: FastMCP, cfg: Config) -> WebSessionRegistry:
                     "GET", f"/api.php/v1/tasks/{taskID}"
                 )
                 try:
-                    if current_resp.status_code == 200:
-                        try:
-                            task = current_resp.json()
-                        except ValueError:
-                            task = {}
-                        except UnicodeDecodeError:
-                            task = {}
-                        if isinstance(task, dict):
-                            if not assignedTo:
-                                assignedTo = _form_str(task.get("assignedTo"))
-                            if left is None:
-                                left = task.get("left")
+                    if current_resp.status_code != 200:
+                        raise ToolError(
+                            f"读取任务 {taskID} 失败：HTTP {current_resp.status_code}"
+                        )
+
+                    try:
+                        task = current_resp.json()
+                    except ValueError:
+                        raise ToolError("读取任务的响应不是有效 JSON")
+                    except UnicodeDecodeError:
+                        raise ToolError("读取任务的响应不是有效 JSON")
                 finally:
                     await current_resp.aclose()
+
+                if isinstance(task, dict):
+                    if not assignedTo:
+                        assignedTo = _form_str(task.get("assignedTo"))
+                    if left is None:
+                        left = task.get("left")
 
             if left is None:
                 left = 0
@@ -787,56 +782,6 @@ def register_web_tools(mcp: FastMCP, cfg: Config) -> WebSessionRegistry:
                 return payload
 
             return {"data": payload}
-
-        finally:
-            await response.aclose()
-
-    async def fetch_web_list(path: str, action: str) -> dict:
-        """请求禅道 Web 列表路由并解析 data 字段。"""
-        try:
-            account, password = get_request_credentials()
-
-            manager = await registry.get_manager(
-                account,
-                password,
-            )
-
-            response = await manager.request("GET", path)
-
-        except ZenTaoAuthError as exc:
-            raise ToolError(f"禅道认证失败：{exc}") from exc
-
-        except Exception as exc:
-            raise ToolError(f"{action}失败：{type(exc).__name__}") from exc
-
-        try:
-            if response.status_code != 200:
-                raise ToolError(
-                    f"禅道 Web 接口返回 HTTP {response.status_code}，"
-                    "请检查接口权限或登录状态"
-                )
-
-            try:
-                payload = response.json()
-            except ValueError:
-                raise ToolError("禅道 Web 接口响应不是有效 JSON")
-            except UnicodeDecodeError:
-                raise ToolError("禅道 Web 接口响应不是有效 JSON")
-
-            if not isinstance(payload, dict):
-                raise ToolError("禅道 Web 接口响应格式异常：预期为 JSON 对象")
-
-            # 禅道将业务数据放在 data 字段的 JSON 字符串中。
-            data = payload.get("data")
-
-            if isinstance(data, str):
-                try:
-                    payload["data"] = json.loads(data)
-                except ValueError:
-                    # 保留原始字符串，避免改变原有响应行为。
-                    pass
-
-            return payload
 
         finally:
             await response.aclose()
@@ -910,5 +855,51 @@ def register_web_tools(mcp: FastMCP, cfg: Config) -> WebSessionRegistry:
         total = recTotal if recTotal is not None else 0
         path = f"/my-contribute-task-assignedBy--id_desc-{total}-20-{pageID}.json"
         return await fetch_web_list(path, "获取禅道由我指派的任务")
+
+    @mcp.tool(
+        name="getMyResolvedBugs",
+        description=(
+            "获取由我解决的 Bug 列表"
+            "（Web 路由 my-contribute-bug-resolvedBy.json），支持分页。"
+            "返回 data 中包含 Bug 列表、pager 分页信息和 todoCount 统计。"
+        ),
+    )
+    async def get_my_resolved_bugs(
+        pageID: Annotated[
+            int,
+            Field(ge=1, description="当前页码"),
+        ] = 1,
+        recTotal: Annotated[
+            int | None,
+            Field(ge=0, description="记录总数（可选）"),
+        ] = None,
+    ) -> dict:
+        """获取由我解决的 Bug 列表。"""
+        total = recTotal if recTotal is not None else 0
+        path = f"/my-contribute-bug-resolvedBy--id_desc-{total}-20-{pageID}.json"
+        return await fetch_web_list(path, "获取禅道由我解决的 Bug")
+
+    @mcp.tool(
+        name="getMyAssignedByBugs",
+        description=(
+            "获取由我指派的 Bug 列表"
+            "（Web 路由 my-contribute-bug-assignedBy.json），支持分页。"
+            "返回 data 中包含 Bug 列表、pager 分页信息和 todoCount 统计。"
+        ),
+    )
+    async def get_my_assigned_by_bugs(
+        pageID: Annotated[
+            int,
+            Field(ge=1, description="当前页码"),
+        ] = 1,
+        recTotal: Annotated[
+            int | None,
+            Field(ge=0, description="记录总数（可选）"),
+        ] = None,
+    ) -> dict:
+        """获取由我指派的 Bug 列表。"""
+        total = recTotal if recTotal is not None else 0
+        path = f"/my-contribute-bug-assignedBy--id_desc-{total}-20-{pageID}.json"
+        return await fetch_web_list(path, "获取禅道由我指派的 Bug")
 
     return registry
