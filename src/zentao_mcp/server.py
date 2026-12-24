@@ -205,6 +205,12 @@ async def inspect_registered_tools(mcp: FastMCP) -> None:
     logger.info(f"已注册 MCP 工具：{tool_get_my_assigned_tasks}")
     tool_get_my_assigned_bugs = await mcp.get_tool("getMyAssignedBugs")
     logger.info(f"已注册 MCP 工具：{tool_get_my_assigned_bugs}")
+    tool_assign_task = await mcp.get_tool("assignTask")
+    logger.info(f"已注册 MCP 工具：{tool_assign_task}")
+    tool_assign_bug = await mcp.get_tool("assignBug")
+    logger.info(f"已注册 MCP 工具：{tool_assign_bug}")
+    tool_edit_task = await mcp.get_tool("editTask")
+    logger.info(f"已注册 MCP 工具：{tool_edit_task}")
 
 
 def run_server(

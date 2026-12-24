@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from typing import Annotated
 from uuid import uuid4
 
@@ -18,6 +19,21 @@ from pydantic import Field
 from .auth import ZenTaoAuthError, get_request_credentials
 from .config import Config
 from .web_auth import WebSessionRegistry, web_root_url
+
+
+def _form_str(value: object) -> str:
+    """把 REST 字段值转成禅道表单可提交的字符串。"""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, float):
+        return format(value, "g")
+    if isinstance(value, dict):
+        return str(value.get("account") or "")
+    if isinstance(value, list):
+        return ",".join(_form_str(item) for item in value)
+    return str(value)
 
 
 def register_web_tools(mcp: FastMCP, cfg: Config) -> WebSessionRegistry:
@@ -247,6 +263,290 @@ def register_web_tools(mcp: FastMCP, cfg: Config) -> WebSessionRegistry:
             # 这里只处理工具边界上的非预期异常。
             # 不输出账号密码、Cookie 或 Authorization。
             raise ToolError(f"指派禅道任务失败：{type(exc).__name__}") from exc
+
+        try:
+            if response.status_code != 200:
+                raise ToolError(
+                    f"禅道 Web 接口返回 HTTP {response.status_code}，"
+                    "请检查接口权限或登录状态"
+                )
+
+            try:
+                payload = response.json()
+            except (ValueError, UnicodeDecodeError) as exc:
+                raise ToolError("禅道 Web 接口响应不是有效 JSON") from exc
+
+            if isinstance(payload, dict):
+                return payload
+
+            return {"data": payload}
+
+        finally:
+            await response.aclose()
+
+    @mcp.tool(
+        name="resolveBug",
+        description=(
+            "解决禅道 Bug（Web 路由 bug-resolve-<bugID>.json，multipart/form-data）。"
+            "必填 bugID；resolution 默认 fixed，resolvedBuild/buildExecution 为解决版本，"
+            "assignedTo 为指派给（账号），resolvedDate 默认当前时间（YYYY-MM-DD HH:MM），"
+            "comment 为富文本备注。返回禅道 Web 接口的原始 JSON 响应。"
+        ),
+    )
+    async def resolve_bug(
+        bugID: Annotated[int, Field(ge=1, description="Bug ID")],
+        resolution: Annotated[
+            str, Field(min_length=1, description="解决方案，如 fixed")
+        ] = "fixed",
+        resolvedBuild: Annotated[str, Field(description="解决版本（build ID）")] = "",
+        buildExecution: Annotated[
+            int, Field(ge=0, description="解决版本所属执行 ID")
+        ] = 0,
+        assignedTo: Annotated[str, Field(description="指派给（账号）")] = "",
+        resolvedDate: Annotated[
+            str, Field(description="解决日期，格式 YYYY-MM-DD HH:MM，默认当前时间")
+        ] = "",
+        comment: Annotated[str, Field(description="解决备注（富文本 HTML）")] = "",
+        duplicateBug: Annotated[str, Field(description="重复 Bug 的 ID")] = "",
+        buildName: Annotated[str, Field(description="版本名称")] = "",
+    ) -> dict:
+        """解决禅道 Bug。"""
+        try:
+            account, password = get_request_credentials()
+
+            manager = await registry.get_manager(
+                account,
+                password,
+            )
+
+            root = web_root_url(cfg.base_url)
+
+            # 禅道 ZUI 弹窗表单的随机 uid，与页面提交保持一致。
+            uid = uuid4().hex[:13]
+
+            if not resolvedDate:
+                resolvedDate = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+            path = f"/bug-resolve-{bugID}.json"
+
+            response = await manager.request(
+                "POST",
+                path,
+                files={
+                    "resolution": (None, resolution),
+                    "duplicateBug": (None, duplicateBug),
+                    "buildExecution": (None, str(buildExecution)),
+                    "resolvedBuild": (None, str(resolvedBuild)),
+                    "buildName": (None, buildName),
+                    "resolvedDate": (None, resolvedDate),
+                    "assignedTo": (None, assignedTo),
+                    # 页面固定带一个空附件占位，保持与抓包一致。
+                    "files[]": ("", b"", "application/octet-stream"),
+                    "comment": (None, comment),
+                    "uid": (None, uid),
+                },
+                headers={
+                    "Accept": "*/*",
+                    "Origin": root,
+                    "Referer": f"{root}/my.html",
+                    "X-Requested-With": "XMLHttpRequest",
+                    "X-ZUI-Modal": "true",
+                },
+            )
+
+        except ZenTaoAuthError as exc:
+            raise ToolError(f"禅道认证失败：{exc}") from exc
+
+        except Exception as exc:
+            # 这里只处理工具边界上的非预期异常。
+            # 不输出账号密码、Cookie 或 Authorization。
+            raise ToolError(f"解决禅道 Bug 失败：{type(exc).__name__}") from exc
+
+        try:
+            if response.status_code != 200:
+                raise ToolError(
+                    f"禅道 Web 接口返回 HTTP {response.status_code}，"
+                    "请检查接口权限或登录状态"
+                )
+
+            try:
+                payload = response.json()
+            except (ValueError, UnicodeDecodeError) as exc:
+                raise ToolError("禅道 Web 接口响应不是有效 JSON") from exc
+
+            if isinstance(payload, dict):
+                return payload
+
+            return {"data": payload}
+
+        finally:
+            await response.aclose()
+
+    @mcp.tool(
+        name="editTask",
+        description=(
+            "修改禅道任务（Web 路由 task-edit-<taskID>.json?zin=1，multipart/form-data）。"
+            "只需传要改的字段，其余字段自动取当前任务值补齐（禅道编辑表单是全量提交）。"
+            "常用字段：name、assignedTo、type、status、pri、estimate、consumed、left、"
+            "estStarted、deadline、desc、keywords、module、parent、execution、color、openedBuild。"
+            "返回禅道 Web 接口的原始 JSON 响应。"
+        ),
+    )
+    async def edit_task(
+        taskID: Annotated[int, Field(ge=1, description="任务 ID")],
+        name: Annotated[str | None, Field(description="任务名称")] = None,
+        assignedTo: Annotated[str | None, Field(description="指派给（账号）")] = None,
+        type: Annotated[str | None, Field(description="任务类型，如 devel")] = None,
+        status: Annotated[
+            str | None, Field(description="任务状态，如 wait/doing/done")
+        ] = None,
+        pri: Annotated[int | None, Field(description="优先级 1-4")] = None,
+        estimate: Annotated[float | None, Field(description="预计工时")] = None,
+        consumed: Annotated[float | None, Field(description="已消耗工时")] = None,
+        left: Annotated[float | None, Field(description="预计剩余工时")] = None,
+        estStarted: Annotated[
+            str | None, Field(description="预计开始日期 YYYY-MM-DD")
+        ] = None,
+        deadline: Annotated[
+            str | None, Field(description="截止日期 YYYY-MM-DD")
+        ] = None,
+        desc: Annotated[str | None, Field(description="任务描述")] = None,
+        keywords: Annotated[str | None, Field(description="关键词")] = None,
+        module: Annotated[int | None, Field(description="所属模块 ID")] = None,
+        parent: Annotated[int | None, Field(description="父任务 ID")] = None,
+        execution: Annotated[int | None, Field(description="所属执行 ID")] = None,
+        color: Annotated[str | None, Field(description="颜色")] = None,
+        openedBuild: Annotated[str | None, Field(description="影响版本")] = None,
+    ) -> dict:
+        """修改禅道任务。"""
+        try:
+            account, password = get_request_credentials()
+
+            manager = await registry.get_manager(
+                account,
+                password,
+            )
+
+            root = web_root_url(cfg.base_url)
+
+            # 1. 读取当前任务，作为全量表单的底稿。
+            current_resp = await manager.request("GET", f"/api.php/v1/tasks/{taskID}")
+            try:
+                if current_resp.status_code != 200:
+                    raise ToolError(
+                        f"读取任务 {taskID} 失败：HTTP {current_resp.status_code}"
+                    )
+
+                try:
+                    task = current_resp.json()
+                except (ValueError, UnicodeDecodeError) as exc:
+                    raise ToolError("读取任务的响应不是有效 JSON") from exc
+            finally:
+                await current_resp.aclose()
+
+            if not isinstance(task, dict):
+                raise ToolError("读取任务的响应格式异常")
+
+            # 2. 当前值 + 传入值合并（未传的字段保持原值）。
+            fields: dict[str, object] = {
+                "name": task.get("name", ""),
+                "color": task.get("color", ""),
+                "desc": task.get("desc", ""),
+                "story": task.get("story") or "",
+                "execution": task.get("execution", ""),
+                "module": task.get("module", ""),
+                "parent": task.get("parent", ""),
+                "mode": task.get("mode", ""),
+                "system": task.get("system", ""),
+                "menuDesc": task.get("menuDesc", ""),
+                "menuId": task.get("menuId", ""),
+                "assignedTo": task.get("assignedTo", ""),
+                "type": task.get("type", ""),
+                "status": task.get("status", ""),
+                "pri": task.get("pri", ""),
+                "keywords": task.get("keywords", ""),
+                "estStarted": task.get("estStarted", ""),
+                "deadline": task.get("deadline", ""),
+                "estimate": task.get("estimate", ""),
+                "consumed": task.get("consumed", ""),
+                "left": task.get("left", ""),
+                "realStarted": task.get("realStarted", ""),
+                "finishedBy": task.get("finishedBy", ""),
+                "finishedDate": task.get("finishedDate", ""),
+                "canceledBy": task.get("canceledBy", ""),
+                "canceledDate": task.get("canceledDate", ""),
+                "closedBy": task.get("closedBy", ""),
+                "closedReason": task.get("closedReason", ""),
+                "closedDate": task.get("closedDate", ""),
+                "openedBuild[]": task.get("openedBuild", ""),
+            }
+
+            overrides: dict[str, object] = {
+                "name": name,
+                "assignedTo": assignedTo,
+                "type": type,
+                "status": status,
+                "pri": pri,
+                "estimate": estimate,
+                "consumed": consumed,
+                "left": left,
+                "estStarted": estStarted,
+                "deadline": deadline,
+                "desc": desc,
+                "keywords": keywords,
+                "module": module,
+                "parent": parent,
+                "execution": execution,
+                "color": color,
+                "openedBuild[]": openedBuild,
+            }
+
+            for key, value in overrides.items():
+                if value is not None:
+                    fields[key] = value
+
+            files: dict[str, tuple] = {
+                key: (None, _form_str(value)) for key, value in fields.items()
+            }
+
+            files["uid"] = (None, uuid4().hex[:13])
+            files["files[]"] = ("", b"", "application/octet-stream")
+            files["lastEditedDate"] = (
+                None,
+                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            )
+            files["mailto[]"] = (None, "")
+            files["contactList"] = (None, "")
+
+            # 团队相关字段页面固定提交 3 组，保持与抓包一致。
+            for idx in (1, 2, 3):
+                files[f"team[{idx}]"] = (None, "")
+                files[f"teamEstimate[{idx}]"] = (None, "")
+                files[f"teamSource[{idx}]"] = (None, "")
+
+            response = await manager.request(
+                "POST",
+                f"/task-edit-{taskID}.json",
+                params={"zin": "1"},
+                files=files,
+                headers={
+                    "Accept": "*/*",
+                    "Origin": root,
+                    "Referer": f"{root}/task-edit-{taskID}.html",
+                    "X-Requested-With": "XMLHttpRequest",
+                },
+            )
+
+        except ToolError:
+            raise
+
+        except ZenTaoAuthError as exc:
+            raise ToolError(f"禅道认证失败：{exc}") from exc
+
+        except Exception as exc:
+            # 这里只处理工具边界上的非预期异常。
+            # 不输出账号密码、Cookie 或 Authorization。
+            raise ToolError(f"修改禅道任务失败：{type(exc).__name__}") from exc
 
         try:
             if response.status_code != 200:
