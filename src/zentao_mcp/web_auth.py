@@ -261,6 +261,9 @@ class WebSessionManager:
         path: str,
         *,
         params: dict | None = None,
+        data: dict | None = None,
+        files: dict | None = None,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         """携带 Web Session Cookie 请求禅道内部接口。
 
@@ -273,6 +276,10 @@ class WebSessionManager:
             path: Web 接口路径，例如
                 /my-work-task-assignedTo.json。
             params: URL 查询参数。
+            data: 表单字段（application/x-www-form-urlencoded）。
+            files: multipart/form-data 字段，形如
+                {"assignedTo": (None, "yzb")}。
+            headers: 额外请求头。
 
         Returns:
             HTTP 响应对象，由调用方负责关闭。
@@ -290,12 +297,21 @@ class WebSessionManager:
         method = method.upper()
         url = f"{self._web_base}{path}"
 
+        extra: dict[str, object] = {}
+        if data is not None:
+            extra["data"] = data
+        if files is not None:
+            extra["files"] = files
+        if headers is not None:
+            extra["headers"] = headers
+
         generation = self._generation
 
         response = await self._client.request(
             method,
             url,
             params=params,
+            **extra,
         )
 
         if not self._need_relogin(response):
@@ -320,6 +336,7 @@ class WebSessionManager:
             method,
             url,
             params=params,
+            **extra,
         )
 
         if self._need_relogin(response):

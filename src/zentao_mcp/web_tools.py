@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from typing import Annotated
+from uuid import uuid4
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
@@ -16,7 +17,7 @@ from pydantic import Field
 
 from .auth import ZenTaoAuthError, get_request_credentials
 from .config import Config
-from .web_auth import WebSessionRegistry
+from .web_auth import WebSessionRegistry, web_root_url
 
 
 def register_web_tools(mcp: FastMCP, cfg: Config) -> WebSessionRegistry:
@@ -184,6 +185,85 @@ def register_web_tools(mcp: FastMCP, cfg: Config) -> WebSessionRegistry:
                     pass
 
             return payload
+
+        finally:
+            await response.aclose()
+
+    @mcp.tool(
+        name="assignTask",
+        description=(
+            "指派禅道任务（Web 路由 task-assignTo-<execution>-<task>.json，"
+            "multipart/form-data）。必填 taskID、executionID、assignedTo（账号）；"
+            "left 为预计剩余工时，comment 为备注。返回禅道 Web 接口的原始 JSON 响应。"
+        ),
+    )
+    async def assign_task(
+        taskID: Annotated[int, Field(ge=1, description="任务 ID")],
+        executionID: Annotated[int, Field(ge=1, description="执行（迭代）ID")],
+        assignedTo: Annotated[
+            str, Field(min_length=1, description="指派给（账号），如 yzb")
+        ],
+        left: Annotated[float, Field(ge=0, description="预计剩余工时")] = 0,
+        comment: Annotated[str, Field(description="指派备注")] = "",
+    ) -> dict:
+        """指派禅道任务。"""
+        try:
+            account, password = get_request_credentials()
+
+            manager = await registry.get_manager(
+                account,
+                password,
+            )
+
+            root = web_root_url(cfg.base_url)
+
+            # 禅道 ZUI 弹窗表单的随机 uid，与页面提交保持一致。
+            uid = uuid4().hex[:13]
+
+            path = f"/task-assignTo-{executionID}-{taskID}.json"
+
+            response = await manager.request(
+                "POST",
+                path,
+                files={
+                    "assignedTo": (None, assignedTo),
+                    "left": (None, format(left, "g")),
+                    "comment": (None, comment),
+                    "uid": (None, uid),
+                },
+                headers={
+                    "Accept": "*/*",
+                    "Origin": root,
+                    "Referer": f"{root}/my.html",
+                    "X-Requested-With": "XMLHttpRequest",
+                    "X-ZUI-Modal": "true",
+                },
+            )
+
+        except ZenTaoAuthError as exc:
+            raise ToolError(f"禅道认证失败：{exc}") from exc
+
+        except Exception as exc:
+            # 这里只处理工具边界上的非预期异常。
+            # 不输出账号密码、Cookie 或 Authorization。
+            raise ToolError(f"指派禅道任务失败：{type(exc).__name__}") from exc
+
+        try:
+            if response.status_code != 200:
+                raise ToolError(
+                    f"禅道 Web 接口返回 HTTP {response.status_code}，"
+                    "请检查接口权限或登录状态"
+                )
+
+            try:
+                payload = response.json()
+            except (ValueError, UnicodeDecodeError) as exc:
+                raise ToolError("禅道 Web 接口响应不是有效 JSON") from exc
+
+            if isinstance(payload, dict):
+                return payload
+
+            return {"data": payload}
 
         finally:
             await response.aclose()
