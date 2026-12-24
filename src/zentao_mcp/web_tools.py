@@ -791,4 +791,124 @@ def register_web_tools(mcp: FastMCP, cfg: Config) -> WebSessionRegistry:
         finally:
             await response.aclose()
 
+    async def fetch_web_list(path: str, action: str) -> dict:
+        """请求禅道 Web 列表路由并解析 data 字段。"""
+        try:
+            account, password = get_request_credentials()
+
+            manager = await registry.get_manager(
+                account,
+                password,
+            )
+
+            response = await manager.request("GET", path)
+
+        except ZenTaoAuthError as exc:
+            raise ToolError(f"禅道认证失败：{exc}") from exc
+
+        except Exception as exc:
+            raise ToolError(f"{action}失败：{type(exc).__name__}") from exc
+
+        try:
+            if response.status_code != 200:
+                raise ToolError(
+                    f"禅道 Web 接口返回 HTTP {response.status_code}，"
+                    "请检查接口权限或登录状态"
+                )
+
+            try:
+                payload = response.json()
+            except ValueError:
+                raise ToolError("禅道 Web 接口响应不是有效 JSON")
+            except UnicodeDecodeError:
+                raise ToolError("禅道 Web 接口响应不是有效 JSON")
+
+            if not isinstance(payload, dict):
+                raise ToolError("禅道 Web 接口响应格式异常：预期为 JSON 对象")
+
+            # 禅道将业务数据放在 data 字段的 JSON 字符串中。
+            data = payload.get("data")
+
+            if isinstance(data, str):
+                try:
+                    payload["data"] = json.loads(data)
+                except ValueError:
+                    # 保留原始字符串，避免改变原有响应行为。
+                    pass
+
+            return payload
+
+        finally:
+            await response.aclose()
+
+    @mcp.tool(
+        name="getMyFinishedTasks",
+        description=(
+            "获取由我完成的任务列表"
+            "（Web 路由 my-contribute-task-finishedBy.json），支持分页。"
+            "返回 data 中包含任务列表、pager 分页信息和 todoCount 统计。"
+        ),
+    )
+    async def get_my_finished_tasks(
+        pageID: Annotated[
+            int,
+            Field(ge=1, description="当前页码"),
+        ] = 1,
+        recTotal: Annotated[
+            int | None,
+            Field(ge=0, description="记录总数（可选）"),
+        ] = None,
+    ) -> dict:
+        """获取由我完成的任务列表。"""
+        # 禅道忽略 query 分页参数，必须使用路径位置参数。
+        total = recTotal if recTotal is not None else 0
+        path = f"/my-contribute-task-finishedBy--id_desc-{total}-20-{pageID}.json"
+        return await fetch_web_list(path, "获取禅道由我完成的任务")
+
+    @mcp.tool(
+        name="getMyOpenedTasks",
+        description=(
+            "获取由我创建的任务列表"
+            "（Web 路由 my-contribute-task-openedBy.json），支持分页。"
+            "返回 data 中包含任务列表、pager 分页信息和 todoCount 统计。"
+        ),
+    )
+    async def get_my_opened_tasks(
+        pageID: Annotated[
+            int,
+            Field(ge=1, description="当前页码"),
+        ] = 1,
+        recTotal: Annotated[
+            int | None,
+            Field(ge=0, description="记录总数（可选）"),
+        ] = None,
+    ) -> dict:
+        """获取由我创建的任务列表。"""
+        total = recTotal if recTotal is not None else 0
+        path = f"/my-contribute-task-openedBy--id_desc-{total}-20-{pageID}.json"
+        return await fetch_web_list(path, "获取禅道由我创建的任务")
+
+    @mcp.tool(
+        name="getMyAssignedByTasks",
+        description=(
+            "获取由我指派的任务列表"
+            "（Web 路由 my-contribute-task-assignedBy.json），支持分页。"
+            "返回 data 中包含任务列表、pager 分页信息和 todoCount 统计。"
+        ),
+    )
+    async def get_my_assigned_by_tasks(
+        pageID: Annotated[
+            int,
+            Field(ge=1, description="当前页码"),
+        ] = 1,
+        recTotal: Annotated[
+            int | None,
+            Field(ge=0, description="记录总数（可选）"),
+        ] = None,
+    ) -> dict:
+        """获取由我指派的任务列表。"""
+        total = recTotal if recTotal is not None else 0
+        path = f"/my-contribute-task-assignedBy--id_desc-{total}-20-{pageID}.json"
+        return await fetch_web_list(path, "获取禅道由我指派的任务")
+
     return registry
