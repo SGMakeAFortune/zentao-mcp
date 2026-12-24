@@ -568,4 +568,227 @@ def register_web_tools(mcp: FastMCP, cfg: Config) -> WebSessionRegistry:
         finally:
             await response.aclose()
 
+    @mcp.tool(
+        name="finishTask",
+        description=(
+            "完成任务（Web 路由 task-finish-<taskID>.json，multipart/form-data）。"
+            "必填 taskID；currentConsumed 为本次消耗工时，realStarted 为实际开始时间"
+            "（YYYY-MM-DD HH:MM:SS，留空取任务当前值），finishedDate 为完成时间"
+            "（YYYY-MM-DD HH:MM，留空取当前时间），comment 为富文本备注。"
+            "返回禅道 Web 接口的原始 JSON 响应。"
+        ),
+    )
+    async def finish_task(
+        taskID: Annotated[int, Field(ge=1, description="任务 ID")],
+        currentConsumed: Annotated[float, Field(ge=0, description="本次消耗工时")] = 0,
+        realStarted: Annotated[
+            str, Field(description="实际开始时间 YYYY-MM-DD HH:MM:SS，留空取任务当前值")
+        ] = "",
+        finishedDate: Annotated[
+            str, Field(description="完成时间 YYYY-MM-DD HH:MM，留空取当前时间")
+        ] = "",
+        comment: Annotated[str, Field(description="完成备注（富文本 HTML）")] = "",
+    ) -> dict:
+        """完成禅道任务。"""
+        try:
+            account, password = get_request_credentials()
+
+            manager = await registry.get_manager(
+                account,
+                password,
+            )
+
+            root = web_root_url(cfg.base_url)
+
+            # 缺省值：realStarted 取任务当前值，finishedDate 取当前时间。
+            if not realStarted:
+                current_resp = await manager.request(
+                    "GET", f"/api.php/v1/tasks/{taskID}"
+                )
+                try:
+                    if current_resp.status_code == 200:
+                        try:
+                            task = current_resp.json()
+                        except ValueError:
+                            task = {}
+                        except UnicodeDecodeError:
+                            task = {}
+                        if isinstance(task, dict):
+                            realStarted = _form_str(task.get("realStarted"))
+                finally:
+                    await current_resp.aclose()
+
+            if not realStarted:
+                realStarted = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+            if not finishedDate:
+                finishedDate = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+            response = await manager.request(
+                "POST",
+                f"/task-finish-{taskID}.json",
+                files={
+                    "currentConsumed": (None, format(currentConsumed, "g")),
+                    "realStarted": (None, realStarted),
+                    "finishedDate": (None, finishedDate),
+                    # 页面固定带一个空附件占位，保持与抓包一致。
+                    "files[]": ("", b"", "application/octet-stream"),
+                    "comment": (None, comment),
+                    "uid": (None, uuid4().hex[:13]),
+                },
+                headers={
+                    "Accept": "*/*",
+                    "Origin": root,
+                    "Referer": f"{root}/my.html",
+                    "X-Requested-With": "XMLHttpRequest",
+                    "X-ZUI-Modal": "true",
+                },
+            )
+
+        except ToolError:
+            raise
+
+        except ZenTaoAuthError as exc:
+            raise ToolError(f"禅道认证失败：{exc}") from exc
+
+        except Exception as exc:
+            # 这里只处理工具边界上的非预期异常。
+            # 不输出账号密码、Cookie 或 Authorization。
+            raise ToolError(f"完成禅道任务失败：{type(exc).__name__}") from exc
+
+        try:
+            if response.status_code != 200:
+                raise ToolError(
+                    f"禅道 Web 接口返回 HTTP {response.status_code}，"
+                    "请检查接口权限或登录状态"
+                )
+
+            try:
+                payload = response.json()
+            except (ValueError, UnicodeDecodeError) as exc:
+                raise ToolError("禅道 Web 接口响应不是有效 JSON") from exc
+
+            if isinstance(payload, dict):
+                return payload
+
+            return {"data": payload}
+
+        finally:
+            await response.aclose()
+
+    @mcp.tool(
+        name="startTask",
+        description=(
+            "开始任务（Web 路由 task-start-<taskID>.json，multipart/form-data）。"
+            "必填 taskID；assignedTo 留空取任务当前指派，realStarted 为实际开始时间"
+            "（YYYY-MM-DD HH:MM，留空取当前时间），consumed 为已消耗工时，"
+            "left 为预计剩余工时（留空取任务当前值），comment 为备注。"
+            "返回禅道 Web 接口的原始 JSON 响应。"
+        ),
+    )
+    async def start_task(
+        taskID: Annotated[int, Field(ge=1, description="任务 ID")],
+        assignedTo: Annotated[
+            str, Field(description="指派给（账号），留空取任务当前指派")
+        ] = "",
+        realStarted: Annotated[
+            str, Field(description="实际开始时间 YYYY-MM-DD HH:MM，留空取当前时间")
+        ] = "",
+        consumed: Annotated[float, Field(ge=0, description="已消耗工时")] = 0,
+        left: Annotated[
+            float | None, Field(description="预计剩余工时，留空取任务当前值")
+        ] = None,
+        comment: Annotated[str, Field(description="备注")] = "",
+    ) -> dict:
+        """开始禅道任务。"""
+        try:
+            account, password = get_request_credentials()
+
+            manager = await registry.get_manager(
+                account,
+                password,
+            )
+
+            root = web_root_url(cfg.base_url)
+
+            # 缺省值：assignedTo / left 取任务当前值。
+            if not assignedTo or left is None:
+                current_resp = await manager.request(
+                    "GET", f"/api.php/v1/tasks/{taskID}"
+                )
+                try:
+                    if current_resp.status_code == 200:
+                        try:
+                            task = current_resp.json()
+                        except ValueError:
+                            task = {}
+                        except UnicodeDecodeError:
+                            task = {}
+                        if isinstance(task, dict):
+                            if not assignedTo:
+                                assignedTo = _form_str(task.get("assignedTo"))
+                            if left is None:
+                                left = task.get("left")
+                finally:
+                    await current_resp.aclose()
+
+            if left is None:
+                left = 0
+
+            if not realStarted:
+                realStarted = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+            response = await manager.request(
+                "POST",
+                f"/task-start-{taskID}.json",
+                files={
+                    "assignedTo": (None, assignedTo),
+                    "realStarted": (None, realStarted),
+                    "consumed": (None, _form_str(consumed)),
+                    "left": (None, _form_str(left)),
+                    "comment": (None, comment),
+                    "uid": (None, uuid4().hex[:13]),
+                },
+                headers={
+                    "Accept": "*/*",
+                    "Origin": root,
+                    "Referer": f"{root}/my.html",
+                    "X-Requested-With": "XMLHttpRequest",
+                    "X-ZUI-Modal": "true",
+                },
+            )
+
+        except ToolError:
+            raise
+
+        except ZenTaoAuthError as exc:
+            raise ToolError(f"禅道认证失败：{exc}") from exc
+
+        except Exception as exc:
+            # 这里只处理工具边界上的非预期异常。
+            # 不输出账号密码、Cookie 或 Authorization。
+            raise ToolError(f"开始禅道任务失败：{type(exc).__name__}") from exc
+
+        try:
+            if response.status_code != 200:
+                raise ToolError(
+                    f"禅道 Web 接口返回 HTTP {response.status_code}，"
+                    "请检查接口权限或登录状态"
+                )
+
+            try:
+                payload = response.json()
+            except ValueError:
+                raise ToolError("禅道 Web 接口响应不是有效 JSON")
+            except UnicodeDecodeError:
+                raise ToolError("禅道 Web 接口响应不是有效 JSON")
+
+            if isinstance(payload, dict):
+                return payload
+
+            return {"data": payload}
+
+        finally:
+            await response.aclose()
+
     return registry
