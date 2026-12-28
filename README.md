@@ -123,3 +123,9 @@ src/zentao_mcp/
 - 仅支持 HTTP 传输：凭据认证依赖 `Authorization` 请求头，STDIO 传输会直接报错。
 - Web 路由工具的分页依赖禅道路径位置参数，`orderBy` 固定为 `id_desc`（与禅道页面默认排序一致）。
 - 禅道 Web 会话失效时，非幂等请求（POST/PUT/PATCH/DELETE）不会自动重放，需调用方确认业务是否已执行。
+
+## 许可证
+
+本项目采用 [MIT 许可证](LICENSE)。
+
+Copyright (c) 2026 dxdstech
