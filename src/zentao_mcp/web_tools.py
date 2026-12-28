@@ -36,6 +36,32 @@ def _form_str(value: object) -> str:
     return str(value)
 
 
+def _to_form_datetime(value: object) -> str:
+    """把禅道返回的时间转成编辑表单提交的本地时间字符串。
+
+    REST 接口返回 ISO 8601（如 2026-12-28T06:54:58Z），而禅道编辑页的
+    lastEditedDate 隐藏字段是本地时间 YYYY-MM-DD HH:MM:SS。
+    无法解析时原样返回，避免丢失原始值。
+    """
+    if value is None:
+        return ""
+
+    text = str(value).strip()
+
+    if not text:
+        return ""
+
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text
+
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone()
+
+    return parsed.strftime("%Y-%m-%d %H:%M:%S")
+
+
 def register_web_tools(mcp: FastMCP, cfg: Config) -> WebSessionRegistry:
     """在 MCP 服务器上注册基于 Web 会话认证的工具。
 
@@ -333,8 +359,9 @@ def register_web_tools(mcp: FastMCP, cfg: Config) -> WebSessionRegistry:
     @mcp.tool(
         name="editTask",
         description=(
-            "修改禅道任务（Web 路由 task-edit-<taskID>.json?zin=1，multipart/form-data）。"
-            "只需传要改的字段，其余字段自动取当前任务值补齐（禅道编辑表单是全量提交）。"
+            "修改禅道任务（Web 路由 task-edit-<taskID>.html?zin=1，multipart/form-data）。"
+            "只需传要改的字段，其余字段自动取当前任务值补齐（禅道编辑表单是全量提交，"
+            "字段集合与提交顺序与编辑页一致，lastEditedDate 取任务当前值回传）。"
             "常用字段：name、assignedTo、type、status、pri、estimate、consumed、left、"
             "estStarted、deadline、desc、keywords、module、parent、execution、color、openedBuild。"
             "返回禅道 Web 接口的原始 JSON 响应。"
@@ -404,7 +431,8 @@ def register_web_tools(mcp: FastMCP, cfg: Config) -> WebSessionRegistry:
                 "execution": task.get("execution", ""),
                 "module": task.get("module", ""),
                 "parent": task.get("parent", ""),
-                "mode": task.get("mode", ""),
+                # 串行/并行模式：REST 可能返回空串，编辑页默认提交 single。
+                "mode": task.get("mode") or "single",
                 "system": task.get("system", ""),
                 "menuDesc": task.get("menuDesc", ""),
                 "menuId": task.get("menuId", ""),
@@ -453,19 +481,45 @@ def register_web_tools(mcp: FastMCP, cfg: Config) -> WebSessionRegistry:
                 if value is not None:
                     fields[key] = value
 
-            # multipart 字段用 list 承载，便于 mailto[] 多值重复提交。
-            files: list[tuple[str, tuple]] = [
-                (key, (None, _form_str(value))) for key, value in fields.items()
-            ]
+            # 组装 multipart 表单。字段集合与顺序对齐禅道编辑页实际提交的表单：
+            # name/color/desc → uid → story → files[] → lastEditedDate
+            # → 任务字段 → keywords → mailto[]/contactList/team[n]
+            # → 工时与日期 → openedBuild[]。
+            files: list[tuple[str, tuple]] = []
 
+            for key in ("name", "color", "desc"):
+                files.append((key, (None, _form_str(fields[key]))))
+
+            # uid：禅道前端为本次提交生成的随机标识。
             files.append(("uid", (None, uuid4().hex[:13])))
+
+            files.append(("story", (None, _form_str(fields["story"]))))
+            # 编辑页总是携带一个空的 files[] 文件字段。
             files.append(("files[]", ("", b"", "application/octet-stream")))
-            files.append(
-                (
-                    "lastEditedDate",
-                    (None, datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
-                )
-            )
+
+            # lastEditedDate 是编辑页回传的任务当前最后编辑时间（本地时间），
+            # REST 返回 ISO UTC，需要转换；取不到时退回当前时间。
+            last_edited_date = _to_form_datetime(task.get("lastEditedDate"))
+            if not last_edited_date:
+                last_edited_date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+            files.append(("lastEditedDate", (None, last_edited_date)))
+
+            for key in (
+                "execution",
+                "module",
+                "parent",
+                "mode",
+                "system",
+                "menuDesc",
+                "menuId",
+                "assignedTo",
+                "type",
+                "status",
+                "pri",
+                "keywords",
+            ):
+                files.append((key, (None, _form_str(fields[key]))))
 
             # 抄送人从任务当前值回填，避免全量表单把它清空。
             mailto = task.get("mailto")
@@ -508,6 +562,24 @@ def register_web_tools(mcp: FastMCP, cfg: Config) -> WebSessionRegistry:
                     files.append((f"team[{idx}]", (None, "")))
                     files.append((f"teamEstimate[{idx}]", (None, "")))
                     files.append((f"teamSource[{idx}]", (None, "")))
+
+            for key in (
+                "estStarted",
+                "deadline",
+                "estimate",
+                "consumed",
+                "left",
+                "realStarted",
+                "finishedBy",
+                "finishedDate",
+                "canceledBy",
+                "canceledDate",
+                "closedBy",
+                "closedReason",
+                "closedDate",
+                "openedBuild[]",
+            ):
+                files.append((key, (None, _form_str(fields[key]))))
 
             response = await manager.request(
                 "POST",
