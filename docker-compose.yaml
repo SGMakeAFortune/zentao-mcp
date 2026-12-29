@@ -11,3 +11,6 @@ services:
       ZENTAO_PORT: "19091"
     ports:
       - "19091:19091"
+    volumes:
+      # SQLite 用户凭据库（默认 /app/database/zentao-mcp.db）持久化到宿主机
+      - ./database:/app/data

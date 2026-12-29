@@ -20,13 +20,13 @@ COPY pyproject.toml uv.lock README.md ./
 # 仅安装第三方依赖，不安装项目本身（项目无 [build-system]，按虚拟项目处理）
 RUN uv sync --frozen --no-install-project --no-dev
 
-# 再复制源码（含 zentao-openapi.json，spec_path 按包内相对路径解析）
-COPY src ./src
+# 再复制源码（zentao_mcp 包含 zentao-openapi.json，spec_path 按包内相对路径解析）
+COPY main.py migrate_users.py ./
+COPY zentao_mcp ./zentao_mcp
 
-# 依赖来自 /app/.venv；源码通过 PYTHONPATH 以包形式导入，
-# 保证 python -m zentao_mcp 的相对导入可用
+# 依赖来自 /app/.venv；源码在 /app 下，PYTHONPATH 保证 zentao_mcp 包可导入
 ENV PATH="/app/.venv/bin:$PATH" \
-    PYTHONPATH=/app/src
+    PYTHONPATH=/app
 
 # 认证依赖 HTTP Authorization 头，仅支持 http 传输（server.py 会拒绝 stdio）
-CMD ["python", "-m", "zentao_mcp", "--transport", "http"]
+CMD ["python", "main.py", "--transport", "http"]

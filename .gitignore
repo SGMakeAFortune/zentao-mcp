@@ -14,3 +14,6 @@ wheels/
 .vscode
 
 .env
+
+# SQLite 用户凭据库（含加密凭据，禁止入库）
+data/
